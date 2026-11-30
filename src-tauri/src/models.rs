@@ -102,6 +102,7 @@ pub struct AppSettings {
     pub offset_y: i32,
     pub monitor_index: usize,
     pub data_dir: String,
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -121,6 +122,7 @@ impl Default for AppSettings {
             offset_y: 4,
             monitor_index: 0,
             data_dir: String::new(),
+            auto_check_updates: true,
         }
     }
 }

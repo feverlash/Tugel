@@ -504,6 +504,7 @@ export function ManagerBulkTab({
             onStopTimer={onStopTimer}
             onUpdateEntry={async (entryId, startTs, endTs) => {
               await invoke("update_time_entry", { entryId, startTs, endTs });
+              await loadData();
             }}
             onDeleteEntry={async (entryId) => {
               await invoke("delete_time_entry", { entryId });

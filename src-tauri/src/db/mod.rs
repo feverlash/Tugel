@@ -233,6 +233,11 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, String> {
                     settings.monitor_index = idx;
                 }
             }
+            "auto_check_updates" => {
+                if let Ok(b) = v.parse::<bool>() {
+                    settings.auto_check_updates = b;
+                }
+            }
             _ => {}
         }
     }
@@ -1132,6 +1137,7 @@ mod tests {
         updates.insert("trigger_mode".to_string(), "click".to_string());
         updates.insert("position_anchor".to_string(), "bottom".to_string());
         updates.insert("micro_delay_sec".to_string(), "-1".to_string());
+        updates.insert("auto_check_updates".to_string(), "false".to_string());
         updates.insert(
             "ignored_apps".to_string(),
             "[\"vlc.exe\",\"valorant.exe\"]".to_string(),
@@ -1141,6 +1147,7 @@ mod tests {
         assert_eq!(saved.trigger_mode, "click");
         assert_eq!(saved.position_anchor, "bottom");
         assert_eq!(saved.micro_delay_sec, -1);
+        assert!(!saved.auto_check_updates);
         assert_eq!(saved.ignored_apps, vec!["vlc.exe", "valorant.exe"]);
 
         let now = 1_700_050_000;

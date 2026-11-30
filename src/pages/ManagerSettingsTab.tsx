@@ -1,11 +1,24 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { FolderOpen, Monitor, Moon, Plus, RefreshCw, RotateCcw, Sun, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  Monitor,
+  Moon,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Sun,
+  X,
+} from "lucide-react";
+import type { UpdaterController } from "../hooks/useUpdater";
 import type { AppSettings, ThemeMode } from "../types/island";
 
 interface Props {
   settings: AppSettings;
   onUpdate: (updates: Record<string, string>) => Promise<void>;
+  updater: UpdaterController;
 }
 
 function eventToTauriShortcut(e: KeyboardEvent<HTMLInputElement>): string | null {
@@ -28,7 +41,7 @@ function eventToTauriShortcut(e: KeyboardEvent<HTMLInputElement>): string | null
   return [...mods, keyPart].join("+");
 }
 
-export function ManagerSettingsTab({ settings, onUpdate }: Props) {
+export function ManagerSettingsTab({ settings, onUpdate, updater }: Props) {
   const [hotkey, setHotkey] = useState(settings.hotkey);
   const [recordingHotkey, setRecordingHotkey] = useState(false);
   const [hotkeyStatus, setHotkeyStatus] = useState<string | null>(null);
@@ -580,6 +593,131 @@ export function ManagerSettingsTab({ settings, onUpdate }: Props) {
                   </button>
                 ))}
             </div>
+          </div>
+        )}
+      </section>
+
+      {/* Updates & About */}
+      <section className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-blue-text)]">
+              Updates & About
+            </h3>
+            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              Current version: <span className="tabular-nums-mono font-semibold text-[var(--text-primary)]">v{updater.currentVersion}</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={
+              updater.status === "checking" ||
+              updater.status === "downloading" ||
+              updater.status === "installing"
+            }
+            onClick={() => void updater.checkForUpdates(false)}
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-45"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${updater.status === "checking" ? "animate-spin" : ""}`}
+            />
+            {updater.status === "checking" ? "Checking..." : "Check for Updates"}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[var(--text-primary)]">Check for Updates Automatically</div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              Checks GitHub Releases quietly on startup without touching your data
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void onUpdate({
+                auto_check_updates: String(!settings.auto_check_updates),
+              })
+            }
+            className={`h-6 w-10 rounded-full p-0.5 transition-colors ${
+              settings.auto_check_updates ? "bg-[#3B82F6]" : "bg-[var(--surface-active)]"
+            }`}
+          >
+            <span
+              className={`block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                settings.auto_check_updates ? "translate-x-4" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
+
+        {updater.status === "up-to-date" && (
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--accent-emerald-border)] bg-[var(--accent-emerald-bg)] px-3 py-2 text-[11px] text-[var(--accent-emerald-text)]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>You are using the latest version (v{updater.currentVersion}).</span>
+          </div>
+        )}
+
+        {(updater.status === "available" ||
+          updater.status === "downloading" ||
+          updater.status === "installing") && (
+          <div className="flex flex-col gap-2.5 rounded-lg border border-[var(--accent-blue-border)] bg-[var(--accent-blue-bg)] p-3 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-[var(--accent-blue-text)]">
+                New version available: v{updater.availableVersion}
+              </div>
+              {updater.status === "available" && (
+                <button
+                  type="button"
+                  onClick={() => void updater.installUpdate()}
+                  className="flex items-center gap-1.5 rounded-lg bg-[#3B82F6] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#2563EB]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download & Install
+                </button>
+              )}
+            </div>
+
+            {updater.releaseNotes && (
+              <div className="whitespace-pre-line text-[var(--text-secondary)]">
+                {updater.releaseNotes}
+              </div>
+            )}
+
+            {(updater.status === "downloading" || updater.status === "installing") && (
+              <div className="flex flex-col gap-1">
+                <div className="flex justify-between text-[10px] text-[var(--text-secondary)]">
+                  <span>
+                    {updater.status === "installing"
+                      ? "Installing update & restarting..."
+                      : "Downloading update..."}
+                  </span>
+                  <span className="tabular-nums-mono">
+                    {updater.downloadPercent !== null
+                      ? `${updater.downloadPercent}%`
+                      : `${(updater.downloadedBytes / (1024 * 1024)).toFixed(1)} MB`}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-active)]">
+                  <div
+                    className="h-full rounded-full bg-[#3B82F6] transition-all"
+                    style={{
+                      width: `${
+                        updater.status === "installing"
+                          ? 100
+                          : updater.downloadPercent ?? 35
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {updater.status === "error" && updater.error && (
+          <div className="rounded-lg border border-[var(--accent-amber-border)] bg-[var(--accent-amber-bg)] px-3 py-2 text-[11px] text-[var(--accent-amber-text)]">
+            Update check failed: {updater.error}
           </div>
         )}
       </section>

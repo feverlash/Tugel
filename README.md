@@ -25,6 +25,7 @@ Open from the island Gear button, island right-click menu, or System Tray (**Ope
 - **Reports & Export**: View daily activity charts and project breakdowns across custom date ranges, then export to **CSV**, **JSON**, or **PDF**.
 - **Settings**:
   - **Appearance / Theme Mode**: Follows Windows Light/Dark mode by default (`Follow Windows`) with instant manual toggle to **Light** or **Dark** synced across both the Island and Manager window.
+  - **Auto-Update**: Checks GitHub Releases (`feverlash/Tugel`) automatically on startup or manually via **Updates & About**, then downloads and installs updates cleanly without erasing `tracker.db`.
   - Editable **Global Hotkey** (default `Ctrl+Shift+Space`) to toggle the island from anywhere.
   - Screen position (**Top** or **Bottom** strictly above the taskbar), horizontal/vertical offset, and monitor index.
   - Hover vs Click-only trigger, editable Hover Dwell Delay (`ms`), and Auto-Shrink Timer (`s` or **Never**).
@@ -67,6 +68,11 @@ Build Windows installer (`.msi` / `.exe` with install-mode & folder **Browse...*
 npm run tauri build
 ```
 
+### Publishing Auto-Update Releases
+1. Copy the generated private key content from `.tauri/tugel.key` into your GitHub repository secret `TAURI_SIGNING_PRIVATE_KEY` (and set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if using a passphrase, or leave blank if none).
+2. Bump the version consistently across `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` (e.g. `0.1.0` -> `0.1.1`).
+3. Commit and push a release tag (`git tag v0.1.1 && git push origin v0.1.1`). GitHub Actions (`.github/workflows/release.yml`) automatically runs tests, builds signed installers + `latest.json`, and publishes the GitHub Release for the in-app updater.
+
 ---
 
 ## Running Tests
@@ -88,9 +94,11 @@ cargo test
 ## Project Structure
 
 ```text
+.github/workflows/release.yml # GitHub Actions CI/release build & updater signing
 src/
   App.tsx                     # Multi-window hash/label router (#/island & #/manager)
   hooks/useTheme.ts           # System/Light/Dark theme resolver & live Windows sync
+  hooks/useUpdater.ts         # GitHub Releases updater state, progress & relaunch
   store/useIslandStore.ts     # Zustand store + Tauri IPC event sync
   components/                 # Island capsule views (Micro, Idle, Compact, Expanded, Tasks, Logs)
   pages/                      # Manager workspace tabs (Bulk Tasks/Logs, Projects, Reports, Settings)

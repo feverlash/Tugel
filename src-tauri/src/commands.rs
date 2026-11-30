@@ -38,16 +38,17 @@ fn active_dir_string(paths_state: &AppPathsState) -> String {
 /// Caller must drop `DbState` lock before calling this function.
 fn sync_active_session_from_db(app: &AppHandle, fresh_session: Option<ActiveSession>) {
     let timer_state = app.state::<TimerState>();
-    let updated = if let Ok(mut rt) = timer_state.0.lock() {
+    let (had_active, updated) = if let Ok(mut rt) = timer_state.0.lock() {
+        let had = rt.active.is_some();
         rt.active = fresh_session.clone();
-        fresh_session
+        (had, fresh_session)
     } else {
-        None
+        (false, None)
     };
 
     if let Some(s) = updated {
         let _ = app.emit("island://timer-started", &s);
-    } else {
+    } else if had_active {
         let _ = app.emit("island://timer-stopped", ());
     }
 }

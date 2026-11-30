@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Check, Pencil, Trash2, X } from "lucide-react";
 import { useIslandStore } from "../store/useIslandStore";
 import {
-  applyTimeOfDay,
   formatCompactDuration,
   formatTimeOfDay,
+  resolveEditedTimeRange,
 } from "../utils/format";
 
 export function LogsView() {
@@ -19,6 +19,8 @@ export function LogsView() {
   const [endStr, setEndStr] = useState("");
   const [baseStartTs, setBaseStartTs] = useState(0);
   const [baseEndTs, setBaseEndTs] = useState<number | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const beginEdit = (
     id: string,
@@ -30,26 +32,61 @@ export function LogsView() {
     setBaseEndTs(endTs);
     setStartStr(formatTimeOfDay(startTs));
     setEndStr(endTs !== null ? formatTimeOfDay(endTs) : "");
+    setEditError(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditError(null);
+    setInputFocused(false);
   };
 
   const commitEdit = async () => {
-    if (!editingId) return;
-    const nextStart = applyTimeOfDay(baseStartTs, startStr);
-    if (nextStart === null) return;
-
-    let nextEnd: number | null = baseEndTs;
-    if (endStr.trim()) {
-      const parsedEnd = applyTimeOfDay(baseEndTs ?? baseStartTs, endStr);
-      if (parsedEnd === null) return;
-      nextEnd = parsedEnd;
-    } else if (baseEndTs === null) {
-      nextEnd = null;
+    if (!editingId || saving) return;
+    const resolved = resolveEditedTimeRange(
+      baseStartTs,
+      baseEndTs,
+      startStr,
+      endStr
+    );
+    if (!resolved.ok) {
+      setEditError(resolved.error);
+      return;
     }
 
-    await updateTimeEntry(editingId, nextStart, nextEnd);
+    setSaving(true);
+    const errMsg = await updateTimeEntry(
+      editingId,
+      resolved.startTs,
+      resolved.endTs
+    );
+    setSaving(false);
+
+    if (errMsg) {
+      setEditError(errMsg);
+      return;
+    }
+
     setEditingId(null);
+    setEditError(null);
     setInputFocused(false);
   };
+
+  const handleEditKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void commitEdit();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEdit();
+    }
+  };
+
+  const editPreview =
+    editingId !== null
+      ? resolveEditedTimeRange(baseStartTs, baseEndTs, startStr, endStr)
+      : null;
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -86,48 +123,71 @@ export function LogsView() {
               return (
                 <div
                   key={entry.id}
-                  className="flex items-center justify-between gap-1.5 rounded-xl border border-[var(--border-default)] bg-[var(--surface-hover)] px-2 py-1.5 text-[11px]"
+                  className="flex flex-col gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-hover)] px-2 py-1.5 text-[11px]"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
-                    {entry.task_title}
-                  </span>
-                  <input
-                    type="text"
-                    value={startStr}
-                    onChange={(e) => setStartStr(e.target.value)}
-                    onFocus={() => setInputFocused(true)}
-                    onBlur={() => setInputFocused(false)}
-                    placeholder="HH:MM"
-                    className="tabular-nums-mono h-6 w-12 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 text-center text-[10px] text-[var(--text-primary)] outline-none"
-                  />
-                  <span className="text-[var(--text-muted)]">-</span>
-                  <input
-                    type="text"
-                    value={endStr}
-                    disabled={entry.end_ts === null}
-                    onChange={(e) => setEndStr(e.target.value)}
-                    onFocus={() => setInputFocused(true)}
-                    onBlur={() => setInputFocused(false)}
-                    placeholder={entry.end_ts === null ? "Now" : "HH:MM"}
-                    className="tabular-nums-mono h-6 w-12 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 text-center text-[10px] text-[var(--text-primary)] outline-none disabled:opacity-40"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void commitEdit()}
-                    className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent-emerald-bg)] text-[var(--accent-emerald-text)] hover:opacity-90"
-                  >
-                    <Check className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(null);
-                      setInputFocused(false);
-                    }}
-                    className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
+                      {entry.task_title}
+                    </span>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={startStr}
+                      onChange={(e) => {
+                        setStartStr(e.target.value);
+                        setEditError(null);
+                      }}
+                      onKeyDown={handleEditKeyDown}
+                      onFocus={() => setInputFocused(true)}
+                      onBlur={() => setInputFocused(false)}
+                      placeholder="HH:MM"
+                      className="tabular-nums-mono h-6 w-12 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 text-center text-[10px] text-[var(--text-primary)] outline-none focus:border-[#3B82F6]"
+                    />
+                    <span className="text-[var(--text-muted)]">-</span>
+                    <input
+                      type="text"
+                      value={endStr}
+                      disabled={entry.end_ts === null}
+                      onChange={(e) => {
+                        setEndStr(e.target.value);
+                        setEditError(null);
+                      }}
+                      onKeyDown={handleEditKeyDown}
+                      onFocus={() => setInputFocused(true)}
+                      onBlur={() => setInputFocused(false)}
+                      placeholder={entry.end_ts === null ? "Now" : "HH:MM"}
+                      className="tabular-nums-mono h-6 w-12 rounded-md border border-[var(--border-subtle)] bg-[var(--surface-input)] px-1 text-center text-[10px] text-[var(--text-primary)] outline-none focus:border-[#3B82F6] disabled:opacity-40"
+                    />
+                    <span className="tabular-nums-mono min-w-[34px] text-right text-[10px] text-[var(--text-muted)]">
+                      {editPreview && editPreview.ok
+                        ? formatCompactDuration(editPreview.previewDurationSeconds)
+                        : "-"}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      title="Save (Enter)"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void commitEdit()}
+                      className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent-emerald-bg)] text-[var(--accent-emerald-text)] hover:opacity-90 disabled:opacity-40"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Cancel (Esc)"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={cancelEdit}
+                      className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {editError && (
+                    <div className="text-[10px] text-[var(--accent-red-text)]">
+                      {editError}
+                    </div>
+                  )}
                 </div>
               );
             }

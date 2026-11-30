@@ -12,6 +12,8 @@
     "core:window:allow-set-focus",
     "core:window:allow-close",
     "dialog:default",
-    "global-shortcut:default"
+    "global-shortcut:default",
+    "process:default",
+    "updater:default"
   ]
 }

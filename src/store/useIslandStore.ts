@@ -53,7 +53,7 @@ interface IslandStore {
   toggleTaskComplete: (taskId: string, isCompleted: boolean) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
 
-  updateTimeEntry: (entryId: string, startTs: number, endTs: number | null) => Promise<void>;
+  updateTimeEntry: (entryId: string, startTs: number, endTs: number | null) => Promise<string | null>;
   deleteTimeEntry: (entryId: string) => Promise<void>;
 
   openManager: (tab?: ManagerTab) => Promise<void>;
@@ -81,6 +81,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   monitor_index: 0,
   data_dir: "",
   theme: "system",
+  auto_check_updates: true,
 };
 
 export const useIslandStore = create<IslandStore>((set, get) => ({
@@ -327,8 +328,12 @@ export const useIslandStore = create<IslandStore>((set, get) => ({
   updateTimeEntry: async (entryId, startTs, endTs) => {
     try {
       await invoke("update_time_entry", { entryId, startTs, endTs });
+      set({ error: null });
+      return null;
     } catch (err) {
-      set({ error: String(err) });
+      const message = String(err);
+      set({ error: message });
+      return message;
     }
   },
 

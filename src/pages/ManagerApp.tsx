@@ -18,6 +18,7 @@ import type {
 } from "../types/island";
 import { DEFAULT_SETTINGS } from "../store/useIslandStore";
 import { useTheme } from "../hooks/useTheme";
+import { useUpdater } from "../hooks/useUpdater";
 import { formatStopwatch } from "../utils/format";
 import { ManagerBulkTab } from "./ManagerBulkTab";
 import { ManagerProjectsTab } from "./ManagerProjectsTab";
@@ -30,9 +31,11 @@ export function ManagerApp() {
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
   useTheme(settings.theme);
+  const updater = useUpdater(settingsLoaded, settings.auto_check_updates);
 
   const loadSharedState = useCallback(async () => {
     const [initial, allProjects] = await Promise.all([
@@ -47,6 +50,7 @@ export function ManagerApp() {
         : 0
     );
     setSettings(initial.settings);
+    setSettingsLoaded(true);
     setProjects(allProjects);
     setRefreshTick((n) => n + 1);
   }, []);
@@ -73,8 +77,9 @@ export function ManagerApp() {
         setElapsedSeconds(payload.elapsed_seconds);
       });
       await pushListener<ActiveSession>("island://timer-started", (payload) => {
+        const now = Math.floor(Date.now() / 1000);
         setActiveSession(payload);
-        setElapsedSeconds(0);
+        setElapsedSeconds(Math.max(0, now - payload.start_ts));
       });
       await pushListener("island://timer-stopped", () => {
         setActiveSession(null);
@@ -148,19 +153,34 @@ export function ManagerApp() {
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
+              const hasUpdateBadge =
+                item.id === "settings" &&
+                (updater.status === "available" ||
+                  updater.status === "downloading" ||
+                  updater.status === "installing");
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
                     active
                       ? "bg-[var(--accent-blue-bg)] text-[var(--accent-blue-text)]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </span>
+                  {hasUpdateBadge && (
+                    <span
+                      title={`Update v${updater.availableVersion ?? ""} available`}
+                      className="rounded-full bg-[#3B82F6] px-1.5 py-0.5 text-[9px] font-semibold text-white"
+                    >
+                      New
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -229,6 +249,7 @@ export function ManagerApp() {
             <ManagerSettingsTab
               settings={settings}
               onUpdate={handleUpdateSettings}
+              updater={updater}
             />
           )}
         </div>

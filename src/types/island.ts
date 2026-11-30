@@ -92,6 +92,7 @@ export interface AppSettings {
   monitor_index: number;
   data_dir: string;
   theme: ThemeMode;
+  auto_check_updates: boolean;
 }
 
 export interface InitialData {

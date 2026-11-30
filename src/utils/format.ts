@@ -46,31 +46,100 @@ export function daysAgoDateStr(daysAgo: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export function applyTimeOfDay(baseUnixSeconds: number, hhmm: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+function parseClockParts(
+  timeInput: string
+): { hh: number; mm: number; ss: number | null } | null {
+  const match = /^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$/.exec(timeInput.trim());
   if (!match) return null;
   const hh = Number(match[1]);
   const mm = Number(match[2]);
-  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  const ss = match[3] !== undefined ? Number(match[3]) : null;
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || (ss !== null && (ss < 0 || ss > 59))) {
+    return null;
+  }
+  return { hh, mm, ss };
+}
+
+export function applyTimeOfDay(baseUnixSeconds: number, timeInput: string): number | null {
+  const parsed = parseClockParts(timeInput);
+  if (!parsed) return null;
 
   const d = new Date(baseUnixSeconds * 1000);
-  d.setHours(hh, mm, 0, 0);
+  const ss =
+    parsed.ss !== null
+      ? parsed.ss
+      : d.getHours() === parsed.hh && d.getMinutes() === parsed.mm
+        ? d.getSeconds()
+        : 0;
+  d.setHours(parsed.hh, parsed.mm, ss, 0);
   return Math.floor(d.getTime() / 1000);
 }
 
-export function parseDateTimeLocalToUnix(dateStr: string, hhmm: string): number | null {
+export function parseDateTimeLocalToUnix(dateStr: string, timeInput: string): number | null {
   const dMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
-  const tMatch = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  if (!dMatch || !tMatch) return null;
+  const parsed = parseClockParts(timeInput);
+  if (!dMatch || !parsed) return null;
   const d = new Date(
     Number(dMatch[1]),
     Number(dMatch[2]) - 1,
     Number(dMatch[3]),
-    Number(tMatch[1]),
-    Number(tMatch[2]),
-    0,
+    parsed.hh,
+    parsed.mm,
+    parsed.ss ?? 0,
     0
   );
   if (Number.isNaN(d.getTime())) return null;
   return Math.floor(d.getTime() / 1000);
+}
+
+export type EditedTimeRangeResult =
+  | {
+      ok: true;
+      startTs: number;
+      endTs: number | null;
+      previewDurationSeconds: number;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export function resolveEditedTimeRange(
+  baseStartTs: number,
+  baseEndTs: number | null,
+  startInput: string,
+  endInput: string,
+  nowUnixSeconds: number = Math.floor(Date.now() / 1000)
+): EditedTimeRangeResult {
+  const nextStart = applyTimeOfDay(baseStartTs, startInput);
+  if (nextStart === null) {
+    return { ok: false, error: "Invalid start time (use HH:MM or HH.MM)." };
+  }
+
+  let nextEnd: number | null = baseEndTs;
+  if (baseEndTs !== null) {
+    if (!endInput.trim()) {
+      return { ok: false, error: "End time is required." };
+    }
+    const parsedEnd = applyTimeOfDay(baseEndTs, endInput);
+    if (parsedEnd === null) {
+      return { ok: false, error: "Invalid end time (use HH:MM or HH.MM)." };
+    }
+    if (parsedEnd < nextStart) {
+      return { ok: false, error: "End time cannot be earlier than start time." };
+    }
+    nextEnd = parsedEnd;
+  }
+
+  const previewDurationSeconds =
+    nextEnd !== null
+      ? Math.max(0, nextEnd - nextStart)
+      : Math.max(0, nowUnixSeconds - nextStart);
+
+  return {
+    ok: true,
+    startTs: nextStart,
+    endTs: nextEnd,
+    previewDurationSeconds,
+  };
 }
