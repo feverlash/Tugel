@@ -44,3 +44,4 @@ jobs:
           releaseBody: "See changes in this release."
           releaseDraft: false
           prerelease: false
+          args: --config src-tauri/tauri.updater.conf.json

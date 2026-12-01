@@ -2,7 +2,7 @@ use crate::models::AppSettings;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
 
 pub const WINDOW_LOGICAL_WIDTH: f64 = 460.0;
 pub const WINDOW_LOGICAL_HEIGHT: f64 = 460.0;
@@ -13,6 +13,7 @@ pub struct OverlayInner {
     pub pill_width: f64,
     pub pill_height: f64,
     pub ignoring_cursor: bool,
+    pub hidden_by_anchor: bool,
     pub hidden_by_context: bool,
     pub manually_hidden: bool,
     pub auto_hide_fullscreen: bool,
@@ -29,6 +30,7 @@ impl OverlayState {
             pill_width: 36.0,
             pill_height: 24.0,
             ignoring_cursor: true,
+            hidden_by_anchor: settings.position_anchor == "hide",
             hidden_by_context: false,
             manually_hidden: false,
             auto_hide_fullscreen: settings.auto_hide_fullscreen,
@@ -37,12 +39,46 @@ impl OverlayState {
     }
 }
 
-pub fn update_context_rules(app: &AppHandle, settings: &AppSettings) {
+pub fn is_hidden_by_anchor(app: &AppHandle) -> bool {
     let state = app.state::<OverlayState>();
-    if let Ok(mut inner) = state.0.lock() {
-        inner.auto_hide_fullscreen = settings.auto_hide_fullscreen;
-        inner.ignored_apps = settings.ignored_apps.clone();
-    };
+    let hidden = state
+        .0
+        .lock()
+        .map(|inner| inner.hidden_by_anchor)
+        .unwrap_or(false);
+    hidden
+}
+
+pub fn apply_island_settings(app: &AppHandle, settings: &AppSettings) {
+    let hide_by_anchor = settings.position_anchor == "hide";
+    let mut should_show = true;
+    {
+        let state = app.state::<OverlayState>();
+        if let Ok(mut inner) = state.0.lock() {
+            inner.auto_hide_fullscreen = settings.auto_hide_fullscreen;
+            inner.ignored_apps = settings.ignored_apps.clone();
+            inner.hidden_by_anchor = hide_by_anchor;
+            should_show =
+                !inner.hidden_by_anchor && !inner.hidden_by_context && !inner.manually_hidden;
+        };
+    }
+
+    if let Some(window) = app.get_webview_window("main") {
+        if !hide_by_anchor {
+            position_window(&window, settings);
+        }
+        if should_show {
+            let _ = window.show();
+        } else {
+            let _ = window.hide();
+        }
+    }
+
+    if should_show {
+        sync_cursor_passthrough(app, true);
+    } else {
+        set_cursor_passthrough(app, true);
+    }
 }
 
 pub fn position_window(window: &WebviewWindow, settings: &AppSettings) {
@@ -77,12 +113,89 @@ pub fn position_window(window: &WebviewWindow, settings: &AppSettings) {
 }
 
 pub fn set_cursor_passthrough(app: &AppHandle, ignore: bool) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_ignore_cursor_events(ignore);
-        let state = app.state::<OverlayState>();
-        if let Ok(mut inner) = state.0.lock() {
+    let state = app.state::<OverlayState>();
+    let changed = if let Ok(mut inner) = state.0.lock() {
+        if inner.ignoring_cursor == ignore {
+            false
+        } else {
             inner.ignoring_cursor = ignore;
+            true
+        }
+    } else {
+        true
+    };
+    if changed {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_ignore_cursor_events(ignore);
+        }
+    }
+}
+
+pub fn pill_screen_rect(
+    win_x: i32,
+    win_y: i32,
+    scale: f64,
+    pill_left: f64,
+    pill_top: f64,
+    pill_width: f64,
+    pill_height: f64,
+) -> (i32, i32, i32, i32) {
+    let left = win_x + (pill_left * scale).round() as i32;
+    let right = left + (pill_width * scale).round() as i32;
+    let top = win_y + (pill_top * scale).round() as i32;
+    let bottom = top + (pill_height * scale).round() as i32;
+    (left, top, right, bottom)
+}
+
+pub fn sync_cursor_passthrough(app: &AppHandle, fallback_ignore: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = fallback_ignore;
+        let Some(window) = app.get_webview_window("main") else {
+            return;
         };
+
+        let (ignoring, pill_l, pill_t, pill_w, pill_h, visible) = {
+            let state = app.state::<OverlayState>();
+            let res = match state.0.lock() {
+                Ok(inner) => (
+                    inner.ignoring_cursor,
+                    inner.pill_left,
+                    inner.pill_top,
+                    inner.pill_width,
+                    inner.pill_height,
+                    !inner.hidden_by_anchor && !inner.hidden_by_context && !inner.manually_hidden,
+                ),
+                Err(_) => return,
+            };
+            res
+        };
+
+        if !visible {
+            return;
+        }
+
+        if let (Some((cx, cy)), Ok(win_pos), Ok(scale)) = (
+            win_native::cursor_pos(),
+            window.outer_position(),
+            window.scale_factor(),
+        ) {
+            let (left, top, right, bottom) =
+                pill_screen_rect(win_pos.x, win_pos.y, scale, pill_l, pill_t, pill_w, pill_h);
+            let inside = cx >= left && cx <= right && cy >= top && cy <= bottom;
+            let desired_ignore = !inside;
+
+            if desired_ignore != ignoring {
+                set_cursor_passthrough(app, desired_ignore);
+                if desired_ignore {
+                    let _ = window.emit("island://cursor-left", ());
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        set_cursor_passthrough(app, fallback_ignore);
     }
 }
 
@@ -91,7 +204,8 @@ pub fn toggle_manual_visibility(app: &AppHandle) {
     let mut should_show = true;
     if let Ok(mut inner) = state.0.lock() {
         inner.manually_hidden = !inner.manually_hidden;
-        should_show = !inner.manually_hidden && !inner.hidden_by_context;
+        should_show =
+            !inner.manually_hidden && !inner.hidden_by_context && !inner.hidden_by_anchor;
     };
     if let Some(window) = app.get_webview_window("main") {
         if should_show {
@@ -270,7 +384,7 @@ pub fn spawn_overlay_watcher(app: AppHandle) {
         let mut tick_count: u64 = 0;
 
         loop {
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(20));
             tick_count = tick_count.wrapping_add(1);
 
             let Some(window) = app.get_webview_window("main") else {
@@ -279,7 +393,7 @@ pub fn spawn_overlay_watcher(app: AppHandle) {
 
             #[cfg(target_os = "windows")]
             {
-                if tick_count % 15 == 0 {
+                if tick_count % 22 == 0 {
                     let (auto_hide, ignored_apps) = {
                         let state = app.state::<OverlayState>();
                         let res = match state.0.lock() {
@@ -298,7 +412,7 @@ pub fn spawn_overlay_watcher(app: AppHandle) {
                     if let Ok(mut inner) = state.0.lock() {
                         if inner.hidden_by_context != hide_now {
                             inner.hidden_by_context = hide_now;
-                            if !inner.manually_hidden {
+                            if !inner.manually_hidden && !inner.hidden_by_anchor {
                                 action = Some(!hide_now);
                             }
                         }
@@ -312,39 +426,19 @@ pub fn spawn_overlay_watcher(app: AppHandle) {
                     }
                 }
 
-                let (ignoring, pill_l, pill_t, pill_w, pill_h, visible) = {
-                    let state = app.state::<OverlayState>();
-                    let res = match state.0.lock() {
-                        Ok(inner) => (
-                            inner.ignoring_cursor,
-                            inner.pill_left,
-                            inner.pill_top,
-                            inner.pill_width,
-                            inner.pill_height,
-                            !inner.hidden_by_context && !inner.manually_hidden,
-                        ),
-                        Err(_) => continue,
-                    };
-                    res
-                };
-
-                if ignoring && visible {
-                    if let Some((cx, cy)) = win_native::cursor_pos() {
-                        if let (Ok(win_pos), Ok(scale)) =
-                            (window.outer_position(), window.scale_factor())
-                        {
-                            let left = win_pos.x + (pill_l * scale).round() as i32;
-                            let right = left + (pill_w * scale).round() as i32;
-                            let top = win_pos.y + (pill_t * scale).round() as i32;
-                            let bottom = top + (pill_h * scale).round() as i32;
-
-                            if cx >= left && cx <= right && cy >= top && cy <= bottom {
-                                set_cursor_passthrough(&app, false);
-                            }
-                        }
-                    }
-                }
+                sync_cursor_passthrough(&app, true);
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pill_screen_rect;
+
+    #[test]
+    fn pill_screen_rect_maps_shrunk_bounds_without_ghost_margin() {
+        let (l, t, r, b) = pill_screen_rect(500, 0, 1.5, 213.0, 4.0, 34.0, 22.0);
+        assert_eq!((l, t, r, b), (820, 6, 871, 39));
+    }
 }

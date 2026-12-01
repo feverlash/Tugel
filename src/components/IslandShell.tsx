@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { motion } from "framer-motion";
 import { useIslandStore } from "../store/useIslandStore";
 import { MicroView } from "./MicroView";
@@ -88,28 +89,38 @@ export function IslandShell() {
     };
   }, [expanded, hovered, pinned, activeSession?.entry_id, settings.micro_delay_sec]);
 
-  // Sync capsule hitbox coordinates + click-through state to Rust cursor watcher
-  useEffect(() => {
+  // Sync target un-transformed layout hitbox coordinates + click-through state to Rust.
+  // Using offset* avoids capturing Framer Motion's FLIP scale transform from the previous size.
+  const pushBounds = useCallback(() => {
     const el = capsuleRef.current;
     if (!el) return;
 
-    const pushBounds = () => {
-      const rect = el.getBoundingClientRect();
-      const shouldIgnoreCursor = !expanded && !hovered && !pinned;
-      syncBounds(
-        rect.left,
-        rect.top,
-        rect.width || 36,
-        rect.height || 24,
-        shouldIgnoreCursor
-      );
-    };
+    const width = el.offsetWidth || 36;
+    const height = el.offsetHeight || 24;
+    const left =
+      el.offsetWidth > 0
+        ? el.offsetLeft
+        : Math.max(0, (window.innerWidth - width) / 2);
+    const top =
+      el.offsetHeight > 0
+        ? el.offsetTop
+        : settings.position_anchor === "bottom"
+          ? Math.max(0, window.innerHeight - 4 - height)
+          : 4;
+    const shouldIgnoreCursor = !expanded && !hovered && !pinned;
+
+    syncBounds(left, top, width, height, shouldIgnoreCursor);
+  }, [expanded, hovered, pinned, settings.position_anchor, syncBounds]);
+
+  useEffect(() => {
+    const el = capsuleRef.current;
+    if (!el) return;
 
     pushBounds();
     const ro = new ResizeObserver(() => pushBounds());
     ro.observe(el);
     return () => ro.disconnect();
-  }, [expanded, hovered, pinned, isMicro, activeSession, settings.position_anchor, syncBounds]);
+  }, [pushBounds, expanded, hovered, pinned, isMicro, activeSession]);
 
   // Auto-collapse when input blurs and pointer is outside
   useEffect(() => {
@@ -175,7 +186,7 @@ export function IslandShell() {
     }
   };
 
-  const handleMouseLeave = () => {
+  const handleMouseLeave = useCallback(() => {
     setHovered(false);
     if (dwellTimerRef.current !== null) {
       window.clearTimeout(dwellTimerRef.current);
@@ -187,7 +198,28 @@ export function IslandShell() {
         setExpanded(false);
       }, 350);
     }
-  };
+  }, [expanded, pinned, inputFocused, setExpanded]);
+
+  // Clear stale hover state if cursor leaves or capsule shrinks out from under cursor
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("island://cursor-left", () => {
+      if (!disposed) {
+        handleMouseLeave();
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [handleMouseLeave]);
 
   const handlePillClick = () => {
     if (!expanded) {
@@ -208,6 +240,7 @@ export function IslandShell() {
         ref={capsuleRef}
         layout
         transition={ISLAND_SPRING}
+        onLayoutAnimationComplete={pushBounds}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onClick={handlePillClick}

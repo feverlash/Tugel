@@ -179,9 +179,16 @@ export function ManagerSettingsTab({ settings, onUpdate, updater }: Props) {
         </h3>
 
         <div className="grid grid-cols-2 items-center gap-4">
-          <span className="text-[var(--text-secondary)]">Screen Position</span>
+          <div>
+            <span className="text-[var(--text-secondary)]">Screen Position</span>
+            {settings.position_anchor === "hide" && (
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Island hidden completely; use Manager window or tray
+              </div>
+            )}
+          </div>
           <div className="flex justify-end gap-1">
-            {(["top", "bottom"] as const).map((pos) => (
+            {(["top", "bottom", "hide"] as const).map((pos) => (
               <button
                 key={pos}
                 type="button"

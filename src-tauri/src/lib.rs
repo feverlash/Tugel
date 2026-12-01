@@ -88,11 +88,9 @@ pub fn run() {
             app.manage(TimerState::new(open_session, recovery_gap));
             app.manage(OverlayState::new(&settings));
 
-            if let Some(window) = app.get_webview_window("main") {
-                overlay::position_window(&window, &settings);
-                let _ = window.set_ignore_cursor_events(true);
-            }
+            overlay::apply_island_settings(app.handle(), &settings);
             commands::apply_native_window_theme(app.handle(), &settings.theme);
+            let _ = commands::open_manager(app.handle().clone(), None);
 
             let _ = commands::register_global_shortcut_str(app.handle(), &settings.hotkey);
 
@@ -118,11 +116,15 @@ pub fn run() {
                         let _ = commands::open_manager(app.clone(), None);
                     }
                     "toggle_panel" => {
+                        if overlay::is_hidden_by_anchor(app) {
+                            let _ = commands::open_manager(app.clone(), None);
+                            return;
+                        }
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
-                        overlay::set_cursor_passthrough(app, false);
+                        overlay::sync_cursor_passthrough(app, false);
                         let _ = app.emit("island://toggle-pin", ());
                     }
                     "toggle_vis" => {

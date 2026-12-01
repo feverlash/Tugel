@@ -188,7 +188,9 @@ pub fn get_settings(conn: &Connection) -> Result<AppSettings, String> {
                     settings.micro_delay_sec = if sec < 0 { -1 } else { sec.min(3600) };
                 }
             }
-            "position_anchor" if v == "top" || v == "bottom" => settings.position_anchor = v,
+            "position_anchor" if matches!(v.as_str(), "top" | "bottom" | "hide") => {
+                settings.position_anchor = v;
+            }
             "auto_hide_fullscreen" => {
                 if let Ok(b) = v.parse::<bool>() {
                     settings.auto_hide_fullscreen = b;
@@ -1135,7 +1137,7 @@ mod tests {
         let mut updates = HashMap::new();
         updates.insert("theme".to_string(), "light".to_string());
         updates.insert("trigger_mode".to_string(), "click".to_string());
-        updates.insert("position_anchor".to_string(), "bottom".to_string());
+        updates.insert("position_anchor".to_string(), "hide".to_string());
         updates.insert("micro_delay_sec".to_string(), "-1".to_string());
         updates.insert("auto_check_updates".to_string(), "false".to_string());
         updates.insert(
@@ -1145,7 +1147,7 @@ mod tests {
         let saved = update_settings(&mut conn, &updates).unwrap();
         assert_eq!(saved.theme, "light");
         assert_eq!(saved.trigger_mode, "click");
-        assert_eq!(saved.position_anchor, "bottom");
+        assert_eq!(saved.position_anchor, "hide");
         assert_eq!(saved.micro_delay_sec, -1);
         assert!(!saved.auto_check_updates);
         assert_eq!(saved.ignored_apps, vec!["vlc.exe", "valorant.exe"]);

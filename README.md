@@ -16,7 +16,7 @@ Tugel is an offline-first personal time tracker for Windows built as a lightweig
 - **Right-Click Context Menu**: Right-click the island to **Open Manager** or **Exit** the application cleanly.
 
 ### Manager Window (`#/manager`)
-Open from the island Gear button, island right-click menu, or System Tray (**Open Manager**):
+Opens automatically when Tugel starts, or can be re-opened anytime from the island Gear button, island right-click menu, or System Tray (**Open Manager**):
 - **Tasks & Logs (Bulk Workspace)**:
   - Add new tasks or manual time entries.
   - Filter logs by date range and project, edit time windows inline, or select multiple rows for bulk reassign/complete/delete.
@@ -27,7 +27,7 @@ Open from the island Gear button, island right-click menu, or System Tray (**Ope
   - **Appearance / Theme Mode**: Follows Windows Light/Dark mode by default (`Follow Windows`) with instant manual toggle to **Light** or **Dark** synced across both the Island and Manager window.
   - **Auto-Update**: Checks GitHub Releases (`feverlash/Tugel`) automatically on startup or manually via **Updates & About**, then downloads and installs updates cleanly without erasing `tracker.db`.
   - Editable **Global Hotkey** (default `Ctrl+Shift+Space`) to toggle the island from anywhere.
-  - Screen position (**Top** or **Bottom** strictly above the taskbar), horizontal/vertical offset, and monitor index.
+  - Screen position (**Top**, **Bottom** strictly above the taskbar, or **Hide** to disable the floating pill completely), horizontal/vertical offset, and monitor index.
   - Hover vs Click-only trigger, editable Hover Dwell Delay (`ms`), and Auto-Shrink Timer (`s` or **Never**).
   - Configurable **Database Storage Directory** (`tracker.db`) with automatic database migration when moving to an empty folder.
   - Windows **Autostart** toggle (`HKCU\...\Run`).

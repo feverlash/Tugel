@@ -740,10 +740,7 @@ pub fn update_settings(
     };
     settings.data_dir = active_dir_string(&paths_state);
 
-    if let Some(window) = app.get_webview_window("main") {
-        overlay::position_window(&window, &settings);
-    }
-    overlay::update_context_rules(&app, &settings);
+    overlay::apply_island_settings(&app, &settings);
 
     if updates.contains_key("theme") {
         apply_native_window_theme(&app, &settings.theme);
@@ -784,11 +781,8 @@ fn switch_storage_directory_inner(
         rt.sleep_prompt = None;
     }
 
-    overlay::update_context_rules(app, &settings);
+    overlay::apply_island_settings(app, &settings);
     apply_native_window_theme(app, &settings.theme);
-    if let Some(window) = app.get_webview_window("main") {
-        overlay::position_window(&window, &settings);
-    }
 
     if let Some(s) = open_session {
         let _ = app.emit("island://timer-started", &s);
@@ -845,7 +839,7 @@ pub fn set_pill_bounds(
         inner.pill_width = width;
         inner.pill_height = height;
     }
-    overlay::set_cursor_passthrough(&app, ignore_cursor);
+    overlay::sync_cursor_passthrough(&app, ignore_cursor);
     Ok(())
 }
 
@@ -893,11 +887,15 @@ pub fn register_global_shortcut_str(app: &AppHandle, shortcut_str: &str) -> Resu
     let app_handle = app.clone();
     gs.on_shortcut(shortcut, move |_app, _shortcut, event| {
         if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+            if overlay::is_hidden_by_anchor(&app_handle) {
+                let _ = open_manager(app_handle.clone(), None);
+                return;
+            }
             if let Some(win) = app_handle.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.set_focus();
             }
-            overlay::set_cursor_passthrough(&app_handle, false);
+            overlay::sync_cursor_passthrough(&app_handle, false);
             let _ = app_handle.emit("island://toggle-pin", ());
         }
     })

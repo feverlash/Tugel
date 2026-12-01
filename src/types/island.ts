@@ -81,7 +81,7 @@ export interface AppSettings {
   trigger_mode: "hover" | "click";
   hover_dwell_ms: number;
   micro_delay_sec: number;
-  position_anchor: "top" | "bottom";
+  position_anchor: "top" | "bottom" | "hide";
   auto_hide_fullscreen: boolean;
   autostart: boolean;
   ignored_apps: string[];
