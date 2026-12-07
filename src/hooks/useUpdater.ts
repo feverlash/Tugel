@@ -32,7 +32,7 @@ export function useUpdater(
   settingsLoaded: boolean,
   autoCheckEnabled: boolean
 ): UpdaterController {
-  const [currentVersion, setCurrentVersion] = useState("0.1.1");
+  const [currentVersion, setCurrentVersion] = useState("0.1.2");
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [releaseNotes, setReleaseNotes] = useState<string | null>(null);
