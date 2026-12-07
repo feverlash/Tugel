@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { Check, Pencil, Square, Trash2, X } from "lucide-react";
-import type { TimeEntryDto } from "../types/island";
+import type { Project, TaskDto, TimeEntryDto } from "../types/island";
 import {
   formatCompactDuration,
   formatDateShort,
@@ -8,18 +8,35 @@ import {
   resolveEditedTimeRange,
 } from "../utils/format";
 
+export interface EntryUpdateInput {
+  entryId: string;
+  origStartTs: number;
+  origEndTs: number | null;
+  origTaskId: string;
+  origTaskTitle: string;
+  origProjectId: string | null;
+  startTs: number;
+  endTs: number | null;
+  taskId: string;
+  projectId: string | null;
+}
+
 interface Props {
   entries: TimeEntryDto[];
+  tasks: TaskDto[];
+  projects: Project[];
   selectedIds: string[];
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: (ids: string[]) => void;
   onStopTimer: () => Promise<void>;
-  onUpdateEntry: (entryId: string, startTs: number, endTs: number | null) => Promise<void>;
+  onUpdateEntry: (input: EntryUpdateInput) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
 }
 
 export function ManagerLogsTable({
   entries,
+  tasks,
+  projects,
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
@@ -32,6 +49,8 @@ export function ManagerLogsTable({
   const [editEndStr, setEditEndStr] = useState("");
   const [editBaseStart, setEditBaseStart] = useState(0);
   const [editBaseEnd, setEditBaseEnd] = useState<number | null>(null);
+  const [editTaskId, setEditTaskId] = useState("");
+  const [editProjectId, setEditProjectId] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -41,6 +60,8 @@ export function ManagerLogsTable({
     setEditBaseEnd(entry.end_ts);
     setEditStartStr(formatTimeOfDay(entry.start_ts));
     setEditEndStr(entry.end_ts !== null ? formatTimeOfDay(entry.end_ts) : "");
+    setEditTaskId(entry.task_id);
+    setEditProjectId(entry.project_id ?? "");
     setEditError(null);
   };
 
@@ -49,7 +70,7 @@ export function ManagerLogsTable({
     setEditError(null);
   };
 
-  const saveEntryEdit = async () => {
+  const saveEntryEdit = async (entry: TimeEntryDto) => {
     if (!editingEntryId || saving) return;
     const resolved = resolveEditedTimeRange(
       editBaseStart,
@@ -65,7 +86,18 @@ export function ManagerLogsTable({
     setSaving(true);
     setEditError(null);
     try {
-      await onUpdateEntry(editingEntryId, resolved.startTs, resolved.endTs);
+      await onUpdateEntry({
+        entryId: entry.id,
+        origStartTs: entry.start_ts,
+        origEndTs: entry.end_ts,
+        origTaskId: entry.task_id,
+        origTaskTitle: entry.task_title,
+        origProjectId: entry.project_id,
+        startTs: resolved.startTs,
+        endTs: resolved.endTs,
+        taskId: editTaskId || entry.task_id,
+        projectId: editProjectId || null,
+      });
       setEditingEntryId(null);
     } catch (err) {
       setEditError(String(err));
@@ -74,10 +106,13 @@ export function ManagerLogsTable({
     }
   };
 
-  const handleEditKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleEditKeyDown = (
+    e: KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+    entry: TimeEntryDto
+  ) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      void saveEntryEdit();
+      void saveEntryEdit(entry);
     } else if (e.key === "Escape") {
       e.preventDefault();
       cancelEditing();
@@ -120,6 +155,11 @@ export function ManagerLogsTable({
         ) : (
           entries.map((entry) => {
             const isEditing = editingEntryId === entry.id;
+            const visibleProjects = projects.filter(
+              (p) => !p.is_archived || p.id === entry.project_id
+            );
+            const hasEntryTaskInList = tasks.some((t) => t.id === entry.task_id);
+
             return (
               <tr key={entry.id} className="hover:bg-[var(--surface-elevated)]">
                 <td className="p-2.5">
@@ -146,7 +186,7 @@ export function ManagerLogsTable({
                             setEditStartStr(e.target.value);
                             setEditError(null);
                           }}
-                          onKeyDown={handleEditKeyDown}
+                          onKeyDown={(e) => handleEditKeyDown(e, entry)}
                           placeholder="HH:MM"
                           className="h-6 w-14 rounded border border-[var(--border-default)] bg-[var(--surface-input)] px-1 text-center text-[var(--text-primary)] outline-none focus:border-[#3B82F6]"
                         />
@@ -159,7 +199,7 @@ export function ManagerLogsTable({
                             setEditEndStr(e.target.value);
                             setEditError(null);
                           }}
-                          onKeyDown={handleEditKeyDown}
+                          onKeyDown={(e) => handleEditKeyDown(e, entry)}
                           placeholder={entry.end_ts === null ? "Now" : "HH:MM"}
                           className="h-6 w-14 rounded border border-[var(--border-default)] bg-[var(--surface-input)] px-1 text-center text-[var(--text-primary)] outline-none focus:border-[#3B82F6] disabled:opacity-40"
                         />
@@ -178,10 +218,84 @@ export function ManagerLogsTable({
                   )}
                 </td>
                 <td className="p-2.5 font-medium text-[var(--text-primary)]">
-                  {entry.task_title}
+                  {isEditing ? (
+                    <select
+                      value={editTaskId}
+                      onChange={(e) => {
+                        const nextTid = e.target.value;
+                        setEditTaskId(nextTid);
+                        const matched = tasks.find((t) => t.id === nextTid);
+                        if (matched) {
+                          setEditProjectId(matched.project_id ?? "");
+                        }
+                      }}
+                      onKeyDown={(e) => handleEditKeyDown(e, entry)}
+                      className="h-6 max-w-[170px] rounded border border-[var(--border-default)] bg-[var(--surface-input)] px-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[#3B82F6]"
+                    >
+                      {!hasEntryTaskInList && (
+                        <option
+                          value={entry.task_id}
+                          className="bg-[var(--surface-select-option)] text-[var(--text-primary)]"
+                        >
+                          {entry.task_title}
+                        </option>
+                      )}
+                      {tasks.map((t) => (
+                        <option
+                          key={t.id}
+                          value={t.id}
+                          className="bg-[var(--surface-select-option)] text-[var(--text-primary)]"
+                        >
+                          {t.title}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    entry.task_title
+                  )}
                 </td>
                 <td className="p-2.5 text-[var(--text-secondary)]">
-                  {entry.project_name || "-"}
+                  {isEditing ? (
+                    <select
+                      value={editProjectId}
+                      onChange={(e) => setEditProjectId(e.target.value)}
+                      onKeyDown={(e) => handleEditKeyDown(e, entry)}
+                      title="Sets the project for this log's task"
+                      className="h-6 max-w-[140px] rounded border border-[var(--border-default)] bg-[var(--surface-input)] px-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[#3B82F6]"
+                    >
+                      <option
+                        value=""
+                        className="bg-[var(--surface-select-option)] text-[var(--text-primary)]"
+                      >
+                        No Project
+                      </option>
+                      {visibleProjects.map((p) => (
+                        <option
+                          key={p.id}
+                          value={p.id}
+                          className="bg-[var(--surface-select-option)] text-[var(--text-primary)]"
+                        >
+                          {p.name}
+                          {p.is_archived ? " (Archived)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <button
+                      type="button"
+                      title="Click to edit log time & project"
+                      onClick={() => startEditing(entry)}
+                      className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-[var(--surface-hover)]"
+                    >
+                      {entry.project_name && (
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: entry.project_color || "#3B82F6" }}
+                        />
+                      )}
+                      <span>{entry.project_name || "-"}</span>
+                    </button>
+                  )}
                 </td>
                 <td className="tabular-nums-mono p-2.5 text-right text-[var(--text-primary)]">
                   {isEditing ? (
@@ -209,7 +323,7 @@ export function ManagerLogsTable({
                           disabled={saving}
                           title="Save (Enter)"
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => void saveEntryEdit()}
+                          onClick={() => void saveEntryEdit(entry)}
                           className="rounded p-1 text-[var(--accent-emerald-text)] hover:bg-[var(--accent-emerald-bg)] disabled:opacity-40"
                         >
                           <Check className="h-3.5 w-3.5" />
@@ -238,7 +352,7 @@ export function ManagerLogsTable({
                         )}
                         <button
                           type="button"
-                          title="Edit entry times"
+                          title="Edit entry time, task & project"
                           onClick={() => startEditing(entry)}
                           className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                         >

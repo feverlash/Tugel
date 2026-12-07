@@ -3,8 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { FileSpreadsheet, Play, Plus, Upload } from "lucide-react";
 import type { Project, TaskDto, TimeEntryDto } from "../types/island";
 import { daysAgoDateStr, parseDateTimeLocalToUnix } from "../utils/format";
-import { ManagerLogsTable } from "./ManagerLogsTable";
-import { ManagerTasksTable } from "./ManagerTasksTable";
+import { ManagerLogsTable, type EntryUpdateInput } from "./ManagerLogsTable";
+import { ManagerTasksTable, type TaskUpdateInput } from "./ManagerTasksTable";
 
 interface Props {
   projects: Project[];
@@ -45,6 +45,7 @@ export function ManagerBulkTab({
 
   const [manualTaskId, setManualTaskId] = useState("__new__");
   const [manualNewTaskTitle, setManualNewTaskTitle] = useState("");
+  const [manualNewTaskProjectId, setManualNewTaskProjectId] = useState("");
   const [manualDate, setManualDate] = useState(daysAgoDateStr(0));
   const [manualStart, setManualStart] = useState("09:00");
   const [manualEnd, setManualEnd] = useState("10:00");
@@ -61,7 +62,7 @@ export function ManagerBulkTab({
         endDate,
         projectId: projectFilter || null,
       }),
-      invoke<TaskDto[]>("get_all_tasks", { includeCompleted: showCompleted }),
+      invoke<TaskDto[]>("get_all_tasks", { includeCompleted: true }),
     ]);
     setEntries(eRows);
     setAllTasks(tRows);
@@ -69,7 +70,7 @@ export function ManagerBulkTab({
       if (prev !== "__new__" && tRows.some((t) => t.id === prev)) return prev;
       return tRows.length > 0 ? tRows[0].id : "__new__";
     });
-  }, [startDate, endDate, projectFilter, showCompleted]);
+  }, [startDate, endDate, projectFilter]);
 
   useEffect(() => {
     void loadData();
@@ -80,6 +81,7 @@ export function ManagerBulkTab({
   }, [subTab]);
 
   const filteredTasks = allTasks.filter((t) => {
+    if (!showCompleted && t.is_completed) return false;
     if (!projectFilter) return true;
     if (projectFilter === "__none__") return t.project_id === null;
     return t.project_id === projectFilter;
@@ -95,14 +97,32 @@ export function ManagerBulkTab({
     setSelectedIds((prev) => (prev.length === ids.length ? [] : ids));
   };
 
-  const handleBulkEntries = async (action: "delete" | "set_task") => {
+  const handleBulkEntries = async (action: "delete" | "set_task" | "set_project") => {
     if (selectedIds.length === 0) return;
-    await invoke("bulk_update_entries", {
-      entryIds: selectedIds,
-      action,
-      taskId: action === "set_task" ? bulkTaskTarget || null : null,
-    });
+    if (action === "set_project") {
+      const targetTaskIds = Array.from(
+        new Set(
+          entries
+            .filter((entry) => selectedIds.includes(entry.id))
+            .map((entry) => entry.task_id)
+        )
+      );
+      if (targetTaskIds.length > 0) {
+        await invoke("bulk_update_tasks", {
+          taskIds: targetTaskIds,
+          action: "set_project",
+          projectId: bulkProjectTarget || null,
+        });
+      }
+    } else {
+      await invoke("bulk_update_entries", {
+        entryIds: selectedIds,
+        action,
+        taskId: action === "set_task" ? bulkTaskTarget || null : null,
+      });
+    }
     setSelectedIds([]);
+    await loadData();
   };
 
   const handleBulkTasks = async (
@@ -115,6 +135,46 @@ export function ManagerBulkTab({
       projectId: action === "set_project" ? bulkProjectTarget || null : null,
     });
     setSelectedIds([]);
+    await loadData();
+  };
+
+  const handleUpdateEntryRow = async (input: EntryUpdateInput) => {
+    if (input.startTs !== input.origStartTs || input.endTs !== input.origEndTs) {
+      await invoke("update_time_entry", {
+        entryId: input.entryId,
+        startTs: input.startTs,
+        endTs: input.endTs,
+      });
+    }
+
+    if (input.taskId !== input.origTaskId) {
+      await invoke("bulk_update_entries", {
+        entryIds: [input.entryId],
+        action: "set_task",
+        taskId: input.taskId,
+      });
+    }
+
+    const targetTask = allTasks.find((t) => t.id === input.taskId);
+    const currentTaskProjectId = targetTask ? targetTask.project_id : input.origProjectId;
+    if (input.projectId !== (currentTaskProjectId ?? null)) {
+      await invoke("update_task", {
+        taskId: input.taskId,
+        title: targetTask?.title ?? input.origTaskTitle,
+        projectId: input.projectId,
+      });
+    }
+
+    await loadData();
+  };
+
+  const handleUpdateTaskRow = async (input: TaskUpdateInput) => {
+    await invoke("update_task", {
+      taskId: input.taskId,
+      title: input.title,
+      projectId: input.projectId,
+    });
+    await loadData();
   };
 
   const handleAddTask = async (autoStart: boolean) => {
@@ -146,11 +206,12 @@ export function ManagerBulkTab({
       }
       const created = await invoke<TaskDto>("create_task", {
         title: cleanTitle,
-        projectId: null,
+        projectId: manualNewTaskProjectId || null,
         autoStart: false,
       });
       targetTaskId = created.id;
       setManualNewTaskTitle("");
+      setManualNewTaskProjectId("");
     }
 
     await invoke("create_manual_entry", {
@@ -315,13 +376,31 @@ export function ManagerBulkTab({
             ))}
           </select>
           {manualTaskId === "__new__" && (
-            <input
-              type="text"
-              value={manualNewTaskTitle}
-              onChange={(e) => setManualNewTaskTitle(e.target.value)}
-              placeholder="New task name (#project)..."
-              className="h-7 min-w-[160px] flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
-            />
+            <>
+              <input
+                type="text"
+                value={manualNewTaskTitle}
+                onChange={(e) => setManualNewTaskTitle(e.target.value)}
+                placeholder="New task name (#project)..."
+                className="h-7 min-w-[160px] flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
+              />
+              <select
+                value={manualNewTaskProjectId}
+                onChange={(e) => setManualNewTaskProjectId(e.target.value)}
+                className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2 text-[var(--text-primary)] outline-none"
+              >
+                <option value="" className="bg-[var(--surface-select-option)] text-[var(--text-primary)]">
+                  #Auto
+                </option>
+                {projects
+                  .filter((p) => !p.is_archived)
+                  .map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[var(--surface-select-option)] text-[var(--text-primary)]">
+                      {p.name}
+                    </option>
+                  ))}
+              </select>
+            </>
           )}
           <input
             type="date"
@@ -411,7 +490,7 @@ export function ManagerBulkTab({
             {selectedIds.length} selected
           </span>
           {subTab === "logs" ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={bulkTaskTarget}
                 onChange={(e) => setBulkTaskTarget(e.target.value)}
@@ -432,7 +511,30 @@ export function ManagerBulkTab({
                 onClick={() => void handleBulkEntries("set_task")}
                 className="h-7 rounded-lg bg-[#3B82F6] px-2.5 font-medium text-white disabled:opacity-40"
               >
-                Apply
+                Apply Task
+              </button>
+              <select
+                value={bulkProjectTarget}
+                onChange={(e) => setBulkProjectTarget(e.target.value)}
+                className="h-7 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2 text-[var(--text-primary)] outline-none"
+              >
+                <option value="" className="bg-[var(--surface-select-option)] text-[var(--text-primary)]">
+                  No Project
+                </option>
+                {projects
+                  .filter((p) => !p.is_archived)
+                  .map((p) => (
+                    <option key={p.id} value={p.id} className="bg-[var(--surface-select-option)] text-[var(--text-primary)]">
+                      {p.name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleBulkEntries("set_project")}
+                className="h-7 rounded-lg bg-[#3B82F6] px-2.5 font-medium text-white"
+              >
+                Set Project
               </button>
               <button
                 type="button"
@@ -498,32 +600,36 @@ export function ManagerBulkTab({
         {subTab === "logs" ? (
           <ManagerLogsTable
             entries={entries}
+            tasks={allTasks}
+            projects={projects}
             selectedIds={selectedIds}
             onToggleSelect={toggleSelect}
             onToggleSelectAll={toggleSelectAll}
             onStopTimer={onStopTimer}
-            onUpdateEntry={async (entryId, startTs, endTs) => {
-              await invoke("update_time_entry", { entryId, startTs, endTs });
-              await loadData();
-            }}
+            onUpdateEntry={handleUpdateEntryRow}
             onDeleteEntry={async (entryId) => {
               await invoke("delete_time_entry", { entryId });
+              await loadData();
             }}
           />
         ) : (
           <ManagerTasksTable
             tasks={filteredTasks}
+            projects={projects}
             selectedIds={selectedIds}
             activeTaskId={activeTaskId}
             onToggleSelect={toggleSelect}
             onToggleSelectAll={toggleSelectAll}
             onStartTimer={onStartTimer}
             onStopTimer={onStopTimer}
+            onUpdateTask={handleUpdateTaskRow}
             onToggleComplete={async (taskId, isCompleted) => {
               await invoke("toggle_task_complete", { taskId, isCompleted });
+              await loadData();
             }}
             onDeleteTask={async (taskId) => {
               await invoke("delete_task", { taskId });
+              await loadData();
             }}
           />
         )}
