@@ -29,7 +29,7 @@ jobs:
         run: |
           npm ci
           npx tsc --noEmit
-          node --test tests/format.test.ts
+          node --test tests/format.test.ts tests/taskRecommendations.test.ts
           cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build & publish signed Tauri release

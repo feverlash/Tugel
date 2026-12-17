@@ -1,11 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Check, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { useIslandStore } from "../store/useIslandStore";
+import type { TaskDto } from "../types/island";
 import { formatCompactDuration } from "../utils/format";
+import { getTaskRecommendations } from "../utils/taskRecommendations";
+import { TaskSuggestionList } from "./TaskSuggestionList";
 
 export function TaskListView() {
   const tasks = useIslandStore((s) => s.tasks);
+  const taskHistory = useIslandStore((s) => s.taskHistory);
   const projects = useIslandStore((s) => s.projects);
   const activeSession = useIslandStore((s) => s.activeSession);
   const elapsedSeconds = useIslandStore((s) => s.elapsedSeconds);
@@ -20,14 +24,59 @@ export function TaskListView() {
 
   const [newTitle, setNewTitle] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [pickedTask, setPickedTask] = useState<TaskDto | null>(null);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [highlightIndex, setHighlightIndex] = useState(-1);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editProjectId, setEditProjectId] = useState<string>("");
 
+  const suggestions = useMemo(
+    () => getTaskRecommendations(newTitle, taskHistory.length > 0 ? taskHistory : tasks, 5),
+    [newTitle, taskHistory, tasks]
+  );
+  const showSuggestions = suggestionsOpen && suggestions.length > 0;
+
+  const applySuggestion = (task: TaskDto) => {
+    setNewTitle(task.title);
+    setSelectedProjectId(task.project_id ?? "");
+    setPickedTask(task);
+    setSuggestionsOpen(false);
+    setHighlightIndex(-1);
+  };
+
+  const quickPlaySuggestion = async (task: TaskDto) => {
+    setNewTitle("");
+    setPickedTask(null);
+    setSuggestionsOpen(false);
+    setHighlightIndex(-1);
+    if (!task.is_completed && tasks.some((t) => t.id === task.id)) {
+      await startTimer(task.id);
+    } else {
+      await createTask(task.title, task.project_id, true);
+    }
+  };
+
   const submitNewTask = async (autoStart: boolean) => {
     const clean = newTitle.trim();
     if (!clean) return;
+    const reuseActive =
+      autoStart &&
+      pickedTask &&
+      !pickedTask.is_completed &&
+      pickedTask.title.trim() === clean &&
+      (pickedTask.project_id ?? "") === selectedProjectId &&
+      tasks.some((t) => t.id === pickedTask.id);
+
     setNewTitle("");
+    setPickedTask(null);
+    setSuggestionsOpen(false);
+    setHighlightIndex(-1);
+
+    if (reuseActive && pickedTask) {
+      await startTimer(pickedTask.id);
+      return;
+    }
     await createTask(clean, selectedProjectId || null, autoStart);
   };
 
@@ -53,16 +102,59 @@ export function TaskListView() {
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <form onSubmit={handleFormSubmit} className="flex items-center gap-1.5">
         <div className="relative flex-1">
           <input
             type="text"
             value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
+            onChange={(e) => {
+              setNewTitle(e.target.value);
+              setPickedTask(null);
+              setSuggestionsOpen(true);
+              setHighlightIndex(-1);
+            }}
+            onFocus={() => {
+              setInputFocused(true);
+              if (newTitle.trim()) setSuggestionsOpen(true);
+            }}
+            onBlur={() => {
+              setInputFocused(false);
+              setSuggestionsOpen(false);
+              setHighlightIndex(-1);
+            }}
             onKeyDown={(e) => {
+              if (showSuggestions && e.key === "ArrowDown") {
+                e.preventDefault();
+                setHighlightIndex((prev) =>
+                  prev < suggestions.length - 1 ? prev + 1 : 0
+                );
+                return;
+              }
+              if (showSuggestions && e.key === "ArrowUp") {
+                e.preventDefault();
+                setHighlightIndex((prev) =>
+                  prev > 0 ? prev - 1 : suggestions.length - 1
+                );
+                return;
+              }
+              if (
+                showSuggestions &&
+                highlightIndex >= 0 &&
+                (e.key === "Tab" || e.key === "Enter")
+              ) {
+                e.preventDefault();
+                const chosen = suggestions[highlightIndex];
+                if (chosen) applySuggestion(chosen);
+                return;
+              }
+              if (showSuggestions && e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSuggestionsOpen(false);
+                setHighlightIndex(-1);
+                return;
+              }
               if (e.key === "Enter" && e.shiftKey) {
                 e.preventDefault();
                 void submitNewTask(false);
@@ -99,6 +191,15 @@ export function TaskListView() {
           <Plus className="h-4 w-4" />
         </button>
       </form>
+
+      {showSuggestions && (
+        <TaskSuggestionList
+          suggestions={suggestions}
+          highlightIndex={highlightIndex}
+          onSelect={applySuggestion}
+          onQuickPlay={(task) => void quickPlaySuggestion(task)}
+        />
+      )}
 
       <div className="island-scroll flex max-h-[178px] flex-col gap-1 overflow-y-auto pr-0.5">
         {tasks.length === 0 ? (

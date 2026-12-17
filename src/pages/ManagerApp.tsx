@@ -20,6 +20,7 @@ import { DEFAULT_SETTINGS } from "../store/useIslandStore";
 import { useTheme } from "../hooks/useTheme";
 import { useUpdater } from "../hooks/useUpdater";
 import { formatStopwatch } from "../utils/format";
+import { invokeWithStateRetry } from "../utils/tauri";
 import { ManagerBulkTab } from "./ManagerBulkTab";
 import { ManagerProjectsTab } from "./ManagerProjectsTab";
 import { ManagerReportsTab } from "./ManagerReportsTab";
@@ -39,8 +40,8 @@ export function ManagerApp() {
 
   const loadSharedState = useCallback(async () => {
     const [initial, allProjects] = await Promise.all([
-      invoke<InitialData>("get_initial_data"),
-      invoke<Project[]>("get_projects", { includeArchived: true }),
+      invokeWithStateRetry<InitialData>("get_initial_data"),
+      invokeWithStateRetry<Project[]>("get_projects", { includeArchived: true }),
     ]);
     const now = Math.floor(Date.now() / 1000);
     setActiveSession(initial.active_session);

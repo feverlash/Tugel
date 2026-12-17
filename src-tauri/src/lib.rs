@@ -143,6 +143,7 @@ pub fn run() {
 
             timer::spawn_ticker_thread(app.handle().clone());
             overlay::spawn_overlay_watcher(app.handle().clone());
+            let _ = app.emit("tasks-changed", ());
 
             Ok(())
         })

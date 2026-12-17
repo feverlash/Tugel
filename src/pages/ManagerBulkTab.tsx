@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { FileSpreadsheet, Play, Plus, Upload } from "lucide-react";
+import { TaskSuggestionList } from "../components/TaskSuggestionList";
 import type { Project, TaskDto, TimeEntryDto } from "../types/island";
 import { daysAgoDateStr, parseDateTimeLocalToUnix } from "../utils/format";
+import { invokeWithStateRetry } from "../utils/tauri";
+import { getTaskRecommendations } from "../utils/taskRecommendations";
 import { ManagerLogsTable, type EntryUpdateInput } from "./ManagerLogsTable";
 import { ManagerTasksTable, type TaskUpdateInput } from "./ManagerTasksTable";
 
@@ -42,13 +45,26 @@ export function ManagerBulkTab({
 
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskProjectId, setNewTaskProjectId] = useState("");
+  const [taskSuggestOpen, setTaskSuggestOpen] = useState(false);
+  const [taskHighlightIdx, setTaskHighlightIdx] = useState(-1);
 
   const [manualTaskId, setManualTaskId] = useState("__new__");
   const [manualNewTaskTitle, setManualNewTaskTitle] = useState("");
   const [manualNewTaskProjectId, setManualNewTaskProjectId] = useState("");
+  const [manualSuggestOpen, setManualSuggestOpen] = useState(false);
+  const [manualHighlightIdx, setManualHighlightIdx] = useState(-1);
   const [manualDate, setManualDate] = useState(daysAgoDateStr(0));
   const [manualStart, setManualStart] = useState("09:00");
   const [manualEnd, setManualEnd] = useState("10:00");
+
+  const taskSuggestions = useMemo(
+    () => getTaskRecommendations(newTaskTitle, allTasks, 5),
+    [newTaskTitle, allTasks]
+  );
+  const manualSuggestions = useMemo(
+    () => getTaskRecommendations(manualNewTaskTitle, allTasks, 5),
+    [manualNewTaskTitle, allTasks]
+  );
 
   const showStatus = (msg: string) => {
     setStatusBanner(msg);
@@ -57,12 +73,12 @@ export function ManagerBulkTab({
 
   const loadData = useCallback(async () => {
     const [eRows, tRows] = await Promise.all([
-      invoke<TimeEntryDto[]>("get_entries_range", {
+      invokeWithStateRetry<TimeEntryDto[]>("get_entries_range", {
         startDate,
         endDate,
         projectId: projectFilter || null,
       }),
-      invoke<TaskDto[]>("get_all_tasks", { includeCompleted: true }),
+      invokeWithStateRetry<TaskDto[]>("get_all_tasks", { includeCompleted: true }),
     ]);
     setEntries(eRows);
     setAllTasks(tRows);
@@ -377,13 +393,78 @@ export function ManagerBulkTab({
           </select>
           {manualTaskId === "__new__" && (
             <>
-              <input
-                type="text"
-                value={manualNewTaskTitle}
-                onChange={(e) => setManualNewTaskTitle(e.target.value)}
-                placeholder="New task name (#project)..."
-                className="h-7 min-w-[160px] flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
-              />
+              <div className="relative min-w-[160px] flex-1">
+                <input
+                  type="text"
+                  value={manualNewTaskTitle}
+                  onChange={(e) => {
+                    setManualNewTaskTitle(e.target.value);
+                    setManualSuggestOpen(true);
+                    setManualHighlightIdx(-1);
+                  }}
+                  onFocus={() => {
+                    if (manualNewTaskTitle.trim()) setManualSuggestOpen(true);
+                  }}
+                  onBlur={() => {
+                    setManualSuggestOpen(false);
+                    setManualHighlightIdx(-1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (manualSuggestOpen && manualSuggestions.length > 0) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setManualHighlightIdx((prev) =>
+                          prev < manualSuggestions.length - 1 ? prev + 1 : 0
+                        );
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setManualHighlightIdx((prev) =>
+                          prev > 0 ? prev - 1 : manualSuggestions.length - 1
+                        );
+                        return;
+                      }
+                      if (
+                        manualHighlightIdx >= 0 &&
+                        (e.key === "Tab" || e.key === "Enter")
+                      ) {
+                        e.preventDefault();
+                        const chosen = manualSuggestions[manualHighlightIdx];
+                        if (chosen) {
+                          setManualTaskId(chosen.id);
+                          setManualNewTaskTitle("");
+                          setManualNewTaskProjectId("");
+                          setManualSuggestOpen(false);
+                          setManualHighlightIdx(-1);
+                        }
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setManualSuggestOpen(false);
+                        setManualHighlightIdx(-1);
+                      }
+                    }
+                  }}
+                  placeholder="New task name (#project)..."
+                  className="h-7 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
+                />
+                {manualSuggestOpen && (
+                  <TaskSuggestionList
+                    suggestions={manualSuggestions}
+                    highlightIndex={manualHighlightIdx}
+                    floating
+                    onSelect={(chosen) => {
+                      setManualTaskId(chosen.id);
+                      setManualNewTaskTitle("");
+                      setManualNewTaskProjectId("");
+                      setManualSuggestOpen(false);
+                      setManualHighlightIdx(-1);
+                    }}
+                  />
+                )}
+              </div>
               <select
                 value={manualNewTaskProjectId}
                 onChange={(e) => setManualNewTaskProjectId(e.target.value)}
@@ -442,13 +523,76 @@ export function ManagerBulkTab({
           <span className="text-[11px] font-medium text-[var(--text-muted)]">
             Add Task:
           </span>
-          <input
-            type="text"
-            value={newTaskTitle}
-            onChange={(e) => setNewTaskTitle(e.target.value)}
-            placeholder="Task title (#project)..."
-            className="h-7 min-w-[200px] flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
-          />
+          <div className="relative min-w-[200px] flex-1">
+            <input
+              type="text"
+              value={newTaskTitle}
+              onChange={(e) => {
+                setNewTaskTitle(e.target.value);
+                setTaskSuggestOpen(true);
+                setTaskHighlightIdx(-1);
+              }}
+              onFocus={() => {
+                if (newTaskTitle.trim()) setTaskSuggestOpen(true);
+              }}
+              onBlur={() => {
+                setTaskSuggestOpen(false);
+                setTaskHighlightIdx(-1);
+              }}
+              onKeyDown={(e) => {
+                if (taskSuggestOpen && taskSuggestions.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setTaskHighlightIdx((prev) =>
+                      prev < taskSuggestions.length - 1 ? prev + 1 : 0
+                    );
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setTaskHighlightIdx((prev) =>
+                      prev > 0 ? prev - 1 : taskSuggestions.length - 1
+                    );
+                    return;
+                  }
+                  if (
+                    taskHighlightIdx >= 0 &&
+                    (e.key === "Tab" || e.key === "Enter")
+                  ) {
+                    e.preventDefault();
+                    const chosen = taskSuggestions[taskHighlightIdx];
+                    if (chosen) {
+                      setNewTaskTitle(chosen.title);
+                      setNewTaskProjectId(chosen.project_id ?? "");
+                      setTaskSuggestOpen(false);
+                      setTaskHighlightIdx(-1);
+                    }
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setTaskSuggestOpen(false);
+                    setTaskHighlightIdx(-1);
+                  }
+                }
+              }}
+              placeholder="Task title (#project)..."
+              className="h-7 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-input)] px-2.5 text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none focus:border-[#3B82F6]"
+            />
+            {taskSuggestOpen && (
+              <TaskSuggestionList
+                suggestions={taskSuggestions}
+                highlightIndex={taskHighlightIdx}
+                floating
+                onSelect={(chosen) => {
+                  setNewTaskTitle(chosen.title);
+                  setNewTaskProjectId(chosen.project_id ?? "");
+                  setTaskSuggestOpen(false);
+                  setTaskHighlightIdx(-1);
+                }}
+              />
+            )}
+          </div>
           <select
             value={newTaskProjectId}
             onChange={(e) => setNewTaskProjectId(e.target.value)}

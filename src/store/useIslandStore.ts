@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invokeWithStateRetry } from "../utils/tauri";
 import type {
   ActiveSession,
   AppSettings,
@@ -17,6 +18,7 @@ import type {
 
 interface IslandStore {
   tasks: TaskDto[];
+  taskHistory: TaskDto[];
   projects: Project[];
   activeSession: ActiveSession | null;
   elapsedSeconds: number;
@@ -86,6 +88,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export const useIslandStore = create<IslandStore>((set, get) => ({
   tasks: [],
+  taskHistory: [],
   projects: [],
   activeSession: null,
   elapsedSeconds: 0,
@@ -195,7 +198,10 @@ export const useIslandStore = create<IslandStore>((set, get) => ({
 
   refreshData: async () => {
     try {
-      const data = await invoke<InitialData>("get_initial_data");
+      const [data, allTasks] = await Promise.all([
+        invokeWithStateRetry<InitialData>("get_initial_data"),
+        invokeWithStateRetry<TaskDto[]>("get_all_tasks", { includeCompleted: true }),
+      ]);
       const now = Math.floor(Date.now() / 1000);
       const elapsed = data.active_session
         ? Math.max(0, now - data.active_session.start_ts)
@@ -208,6 +214,7 @@ export const useIslandStore = create<IslandStore>((set, get) => ({
 
       set((state) => ({
         tasks: data.tasks,
+        taskHistory: allTasks,
         projects: data.projects,
         activeSession: data.active_session,
         elapsedSeconds: elapsed,
